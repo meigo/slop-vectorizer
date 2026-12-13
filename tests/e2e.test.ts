@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { vectorize } from '../src/worker/pipeline'
 import { DEFAULT_OPTIONS } from '../src/types'
 import { renderShape, insideCircle, insideRing, insideRotSquare } from './helpers/render'
+import { parseSubpath } from './helpers/path'
 
 describe('vectorize round-trip', () => {
   it('circle on background -> 2 paths, sane stats, progress in order', () => {
@@ -97,26 +98,7 @@ describe('vectorize round-trip', () => {
     const cubics: number[][] = []
     for (const m of svg.matchAll(/d="([^"]*)"/g))
       for (const sub of m[1].split('M').slice(1)) {
-        const nums = sub
-          .split(/[CZ\s]+/)
-          .filter((s) => s.length > 0)
-          .map(Number)
-        let cx = nums[0],
-          cy = nums[1]
-        for (let i = 2; i + 5 < nums.length; i += 6) {
-          cubics.push([
-            cx,
-            cy,
-            nums[i],
-            nums[i + 1],
-            nums[i + 2],
-            nums[i + 3],
-            nums[i + 4],
-            nums[i + 5],
-          ])
-          cx = nums[i + 4]
-          cy = nums[i + 5]
-        }
+        cubics.push(...parseSubpath(sub))
       }
     // Orientation-independent key: a shared cubic is traversed in opposite directions
     // by the two regions, so it must match after reversing one of them.
@@ -174,17 +156,11 @@ describe('vectorize round-trip', () => {
     let subpathCount = 0
     for (const m of svg.matchAll(/d="([^"]*)"/g))
       for (const sub of m[1].split('M').filter(Boolean)) {
-        const nums = sub.match(/-?\d+\.?\d*/g)!.map(Number)
-        let cx = nums[0],
-          cy = nums[1]
-        const sx = cx,
-          sy = cy
-        endpoints.add(`${cx},${cy}`)
-        for (let i = 2; i + 5 < nums.length; i += 6) {
-          cx = nums[i + 4]
-          cy = nums[i + 5]
-          endpoints.add(`${cx},${cy}`)
-        }
+        const segs = parseSubpath(sub)
+        const [sx, sy] = segs[0]
+        const [cx, cy] = segs[segs.length - 1].slice(6)
+        endpoints.add(`${sx},${sy}`)
+        for (const c of segs) endpoints.add(`${c[6]},${c[7]}`)
         subpathCount++
         // Every subpath's cubics chain end-to-start and close.
         expect(cx).toBeCloseTo(sx, 6)

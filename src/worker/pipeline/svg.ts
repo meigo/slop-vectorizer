@@ -1,5 +1,5 @@
 import type { Palette } from '../../types'
-import type { Cubic } from './fitcurves'
+import { isLine, type Cubic } from './fitcurves'
 
 export interface RegionPath {
   paletteIndex: number
@@ -57,7 +57,9 @@ export const overrideFill = (
 function loopToPath(loop: Cubic[]): string {
   if (loop.length === 0) return ''
   let d = `M${f(loop[0][0])} ${f(loop[0][1])}`
-  for (const c of loop) d += `C${f(c[2])} ${f(c[3])} ${f(c[4])} ${f(c[5])} ${f(c[6])} ${f(c[7])}`
+  for (const c of loop)
+    if (isLine(c)) d += `L${f(c[6])} ${f(c[7])}`
+    else d += `C${f(c[2])} ${f(c[3])} ${f(c[4])} ${f(c[5])} ${f(c[6])} ${f(c[7])}`
   return d + 'Z'
 }
 
@@ -90,6 +92,12 @@ function loopToPathCompact(loop: Cubic[]): string {
     cy = centi(loop[0][1])
   let d = 'M' + joinNums([fmtCenti(cx), fmtCenti(cy)])
   for (const c of loop) {
+    if (isLine(c)) {
+      d += 'l' + joinNums([centi(c[6]) - cx, centi(c[7]) - cy].map(fmtCenti))
+      cx = centi(c[6])
+      cy = centi(c[7])
+      continue
+    }
     const n = [
       centi(c[2]) - cx,
       centi(c[3]) - cy,

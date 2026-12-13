@@ -1,6 +1,12 @@
 // tests/fitcurves.test.ts
 import { describe, it, expect } from 'vitest'
-import { fitArc, fitLoop, reverseCubics, type Cubic } from '../src/worker/pipeline/fitcurves'
+import {
+  fitArc,
+  fitLoop,
+  isLine,
+  reverseCubics,
+  type Cubic,
+} from '../src/worker/pipeline/fitcurves'
 
 function circleLoop(cx: number, cy: number, r: number, n = 200): Float64Array {
   const pts = new Float64Array(n * 2)
@@ -21,7 +27,7 @@ const evalCubic = (c: Cubic, t: number): [number, number] => {
 
 describe('fitLoop', () => {
   it('fits a circle with few segments, all within tolerance of the true radius', () => {
-    const cubics = fitLoop(circleLoop(50, 50, 30), [], 0.5)
+    const cubics = fitLoop(circleLoop(50, 50, 30), 0.5)
     expect(cubics.length).toBeLessThanOrEqual(8)
     for (const c of cubics)
       for (let t = 0; t <= 1; t += 0.1) {
@@ -31,37 +37,18 @@ describe('fitLoop', () => {
   })
 
   it('cubics chain: each ends where the next starts, loop closes', () => {
-    const cubics = fitLoop(circleLoop(50, 50, 30), [], 0.5)
+    const cubics = fitLoop(circleLoop(50, 50, 30), 0.5)
     for (let i = 0; i < cubics.length; i++) {
       const next = cubics[(i + 1) % cubics.length]
       expect(cubics[i][6]).toBeCloseTo(next[0], 9)
       expect(cubics[i][7]).toBeCloseTo(next[1], 9)
     }
   })
-
-  it('respects corners: square with 4 corners yields exactly 4 segments', () => {
-    const sq: number[] = []
-    for (let s = 0; s < 4; s++)
-      for (let i = 0; i < 25; i++) {
-        const t = i / 25
-        const corners4 = [
-          [0, 0],
-          [100, 0],
-          [100, 100],
-          [0, 100],
-        ]
-        const [x0, y0] = corners4[s],
-          [x1, y1] = corners4[(s + 1) % 4]
-        sq.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
-      }
-    const cubics = fitLoop(new Float64Array(sq), [0, 25, 50, 75], 0.5)
-    expect(cubics.length).toBe(4)
-  })
 })
 
 describe('reverseCubics', () => {
   it('is an exact involution and preserves geometry', () => {
-    const cubics = fitLoop(circleLoop(50, 50, 30), [], 0.5)
+    const cubics = fitLoop(circleLoop(50, 50, 30), 0.5)
     const back = reverseCubics(reverseCubics(cubics))
     expect(back).toEqual(cubics)
     const rev = reverseCubics(cubics)
@@ -74,7 +61,7 @@ describe('reverseCubics', () => {
   })
 
   it('reverses seams bit-exactly (no crack between the two sides of an arc)', () => {
-    const cubics = fitLoop(circleLoop(50, 50, 30), [], 0.5)
+    const cubics = fitLoop(circleLoop(50, 50, 30), 0.5)
     const rev = reverseCubics(cubics)
     expect(rev.length).toBe(cubics.length)
     for (let i = 0; i < rev.length; i++) {
@@ -117,9 +104,29 @@ describe('fitArc', () => {
     }
   })
 
+  it('closed: a square with 4 corners yields exactly 4 straight segments', () => {
+    const sq: number[] = []
+    for (let s = 0; s < 4; s++)
+      for (let i = 0; i < 25; i++) {
+        const t = i / 25
+        const corners4 = [
+          [0, 0],
+          [100, 0],
+          [100, 100],
+          [0, 100],
+        ]
+        const [x0, y0] = corners4[s],
+          [x1, y1] = corners4[(s + 1) % 4]
+        sq.push(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+      }
+    const cubics = fitArc(new Float64Array(sq), [0, 25, 50, 75], true, 0.5)
+    expect(cubics.length).toBe(4)
+    expect(cubics.every(isLine)).toBe(true)
+  })
+
   it('closed: delegates to fitLoop', () => {
     const loop = circleLoop(50, 50, 30)
-    expect(fitArc(loop, [], true, 0.5)).toEqual(fitLoop(loop, [], 0.5))
+    expect(fitArc(loop, [], true, 0.5)).toEqual(fitLoop(loop, 0.5))
   })
 })
 
@@ -139,7 +146,7 @@ describe('control point blowup regression', () => {
     const diam = Math.max(maxX - minX, maxY - minY, 0.5)
     const cx = (minX + maxX) / 2
     const cy = (minY + maxY) / 2
-    for (const c of fitLoop(loop, [], tol))
+    for (const c of fitLoop(loop, tol))
       for (let k = 0; k < 8; k += 2)
         expect(Math.hypot(c[k] - cx, c[k + 1] - cy)).toBeLessThan(diam * factor)
   }

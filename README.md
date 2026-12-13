@@ -18,7 +18,7 @@ Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 3
 2. **Palette estimation** — k-means over flat interior pixels, always from the original-scale image (scale-invariant), with auto color count or manual 2–16. With **Keep transparency** it clusters premultiplied RGBA, so a soft alpha edge posterizes into bands of see-through fill (`fill-opacity`), and each colour whose soft edge was too narrow to sample gets the bands it lacks (up to 32 entries in all); off, transparency is composited onto white
 3. **Segmentation** — per-pixel classification, despeckling, and guarded morphological **gap closing** that reconnects dashed thin strokes over textured paper
 4. **Sub-pixel boundary tracing** — region boundaries refined against the original anti-aliasing (`t = fa + fb − 0.5`, exact for any edge slope; ~0.04 px measured error)
-5. **Corner detection + piecewise cubic Bézier fitting** (Schneider), G1-continuous at smooth joints
+5. **Line, corner and curve fitting** — straight stretches become true lines, sharp corners are rebuilt where their two sides cross (the pixels at a corner blur both), and the rest is fitted with piecewise cubic Béziers (Schneider), G1-continuous at smooth joints
 6. **SVG assembly** — optional same-color path merging, stacked solid shapes, transparent background, and compact serialization
 
 ## Features
@@ -38,7 +38,7 @@ Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 3
 ```bash
 npm install
 npm run dev            # local dev server
-npm run test           # vitest (272 tests, pipeline ground-truth based)
+npm run test           # vitest (288 tests, pipeline ground-truth based)
 npm run check          # svelte-check + typescript (incl. tests)
 npm run lint           # eslint
 npm run format         # prettier
