@@ -6,7 +6,7 @@ Client-side image vectorizer with sub-pixel edge recovery, inspired by [Vector M
 
 **Live: <https://meigo.github.io/slop-vectorizer/>**
 
-Everything runs in your browser. Images are never uploaded anywhere — the whole pipeline executes locally in a Web Worker. The last session (source image and settings) is kept in this browser's local storage so it can be continued, and clearing site data removes it.
+Everything runs in your browser. Images are never uploaded anywhere — the whole pipeline executes locally in a Web Worker. The last session (source image and settings) is stored in this browser so it can be continued, and clearing site data removes it.
 
 ![slop-vectorizer UI: a pencil drawing on the left with a local-levels circle over the face, its recoloured SVG on the right, and the controls panel showing the view toggles, palette swatches, input adjustments, the circle list and output options](docs/ui-screenshot.webp)
 
@@ -15,7 +15,7 @@ Everything runs in your browser. Images are never uploaded anywhere — the whol
 Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 30% blended between two region colors tells you where the true edge crosses it. The pipeline exploits this:
 
 1. **Pre-effects** — optional levels, illumination flattening, blur and saturation cleanup, applied before analysis; **local levels** circles then blend their own black/white points over chosen areas, so a face and a body can be read differently in one pass
-2. **Palette estimation** — k-means over flat interior pixels, always from the original-scale image (scale-invariant), with auto color count or manual 2–16. With **Keep transparency** it clusters premultiplied RGBA, so a soft alpha edge posterizes into bands of see-through fill (`fill-opacity`), and each colour whose soft edge was too narrow to sample gets the bands it lacks (up to 32 entries in all); off, transparency is composited onto white
+2. **Palette estimation** — k-means over flat interior pixels, always from the original-scale image (scale-invariant), with auto color count or manual 2–16. With **Keep transparency** it clusters premultiplied RGBA, so a soft alpha edge posterizes into bands of see-through fill (`fill-opacity`), and each colour whose soft edge was too narrow to sample gets the bands it lacks (up to 32 entries in all); off, transparency is composited onto white. Stacked shapes is unavailable while it is on, since see-through fills would show the shapes beneath them
 3. **Segmentation** — per-pixel classification, despeckling, and guarded morphological **gap closing** that reconnects dashed thin strokes over textured paper
 4. **Sub-pixel boundary tracing** — region boundaries refined against the original anti-aliasing (`t = fa + fb − 0.5`, exact for any edge slope; ~0.04 px measured error)
 5. **Line, corner and curve fitting** — straight stretches become true lines, sharp corners are rebuilt where their two sides cross (the pixels at a corner blur both), and the rest is fitted with piecewise cubic Béziers (Schneider), G1-continuous at smooth joints
@@ -30,7 +30,7 @@ Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 3
 - Decode-time rescaling ×⅓–×3 (down for smoother shapes, up to save thin strokes; gap-closing range scales with it)
 - **Project files** — `name.vectorizer.zip` (the name is set in File ▸ Name, and also names the exported `name.svg`) keeps the original image and every setting (circles included); drop one on the start screen to carry on. Old projects keep opening as the format grows
 - **Autosave** — the last session is offered as a Continue card on the start screen; New image never discards it
-- **File menu** with ⌘S save, ⇧⌘S save as, ⌘O open; Save writes over the same file on Chromium, goes through Save to Files on iPad, and downloads elsewhere
+- **Save SVG** (⌘S, ⇧⌘S for save as) or **Copy SVG** to the clipboard; the **File menu** has New image, Paste image, Open project (⌘O) and Save project. Saving writes over the same file on desktop Chromium, goes through Save to Files on iPad, and downloads elsewhere
 - Deterministic: same input + settings → byte-identical SVG
 
 ## Development
