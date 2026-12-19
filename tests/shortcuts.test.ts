@@ -25,3 +25,9 @@ describe('commandFor', () => {
     expect(commandFor({ key: 's', code: 'KeyO', ctrlKey: true })).toBe('save')
   })
 })
+
+it('leaves composition and handled shortcuts alone', () => {
+  for (const flag of ['isComposing', 'defaultPrevented']) {
+    expect(commandFor({ key: 's', ctrlKey: true, [flag]: true })).toBeNull()
+  }
+})

@@ -188,3 +188,18 @@ describe('Keep transparency', () => {
     }
   })
 })
+
+it('fits a uniform radial fade only when requested, preserving its opaque core', () => {
+  const options = { ...DEFAULT_OPTIONS, keepAlpha: true, colorCount: 'gradient' as const }
+  const img = softDisc()
+  const { svg, stats } = vectorize(img, options)
+  expect(stats.gradient).toBe('radial')
+  expect(svg).toContain('stop-opacity="0"')
+  expect(svg).toContain('cx="32" cy="32"')
+  expect(Number(/ r="([\d.]+)"/.exec(svg)![1])).toBeCloseTo(26, 1)
+  expect(Number(/offset="([\d.]+)"/.exec(svg)![1])).toBeCloseTo(12 / 26, 2)
+  const recolored = vectorize(img, { ...options, colorOverrides: ['#aa66ff'] })
+  expect(recolored.svg.match(/#aa66ff/g)).toHaveLength(2)
+  img.data.set([0, 0, 255, 255], (32 * 64 + 32) * 4)
+  expect(vectorize(img, options).svg).not.toContain('radialGradient')
+})

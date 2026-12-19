@@ -23,13 +23,14 @@ Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 3
 
 ## Features
 
-- **Local levels** — any number of movable, soft-edged circles, each with its own black/white point, so one drawing can be read several ways at once. Stacked in painter order, so overlaps blend instead of seaming; add, select, hide or delete them from the list; drawn only over the input, never over the output, so the result stays clear
+- **Colors → auto + gradients** — detects a single two-color linear gradient across the image. With **Keep transparency**, it also recognizes an isolated one-color circular fade with an opaque core. Edit the resulting SVG stops using the palette swatches. Artwork that does not match, including mixed shapes and gradients, falls back to auto colors. Active **Transparent bg** also uses the fallback.
+- **Local levels** — up to 256 movable, soft-edged circles, each with its own black/white point, so one drawing can be read several ways at once. Stacked in painter order, so overlaps blend instead of seaming; add, select, hide or delete them from the list; drawn only over the input, never over the output, so the result stays clear
 - Two synced compare views: side-by-side and overlay-split with a draggable divider, deep zoom, pinch on touch
 - Editable palette: click a swatch to recolor the output; overrides survive scale and pre-effect changes
 - **Unmodified** toggle to see the input before every adjustment, without touching the settings
 - Decode-time rescaling ×⅓–×3 (down for smoother shapes, up to save thin strokes; gap-closing range scales with it)
-- **Project files** — `name.vectorizer.zip` (the name is set in File ▸ Name, and also names the exported `name.svg`) keeps the original image and every setting (circles included); drop one on the start screen to carry on. Old projects keep opening as the format grows
-- **Autosave** — the last session is offered as a Continue card on the start screen; New image never discards it
+- **Project files** — `name.vectorizer.zip` (the name is set in File ▸ Name, and also names the exported `name.svg`) keeps the original image and every setting (circles included); drop one on the start screen to carry on. Project limits are 256 MiB for the source, 1 MiB for settings, 258 MiB for the ZIP and 256 local circles.
+- **Autosave** — Continue restores the last successful autosave. The app saves about a second after tracing finishes and tries to flush a queued save when the tab is hidden. If storage fails, a warning appears. Use File → Save project to keep a separate copy.
 - **Save SVG** (⌘S, ⇧⌘S for save as) or **Copy SVG** to the clipboard; the **File menu** has New image, Paste image, Open project (⌘O) and Save project. Saving writes over the same file on desktop Chromium, goes through Save to Files on iPad, and downloads elsewhere
 - Deterministic: same input + settings → byte-identical SVG
 
@@ -38,7 +39,7 @@ Anti-aliased edge pixels aren't noise — they're measurements. A pixel that's 3
 ```bash
 npm install
 npm run dev            # local dev server
-npm run test           # vitest (288 tests, pipeline ground-truth based)
+npm run test           # vitest (including pipeline ground-truth tests)
 npm run check          # svelte-check + typescript (incl. tests)
 npm run lint           # eslint
 npm run format         # prettier
@@ -46,6 +47,12 @@ npm run build          # production build to dist/
 ```
 
 The vectorization pipeline (`src/worker/pipeline/`) is pure TypeScript over typed arrays with no DOM dependencies — every stage is unit-tested in Node against analytically-known fixtures (anti-aliased circles must round-trip within 0.1 px, corners must count exactly, output must be byte-deterministic).
+
+### Tracing benchmark
+
+With the dev server running, open `/tools/benchmark.html` and click **Run benchmark**. The built-in images cover flat artwork, thin strokes, sharp corners, gradients and soft transparency. You can also select local images. Each result includes a side-by-side preview, median time for five fresh traces, SVG size and rendering error. Compare times on the same device and browser. The page measures the tracing pipeline without file decoding, worker messaging or display time.
+
+Start with the default settings for thin diagonals. If a stroke still breaks up, try **Scale ×2** with **Smoothness 0**. The benchmark compares this combination to the defaults at the original display size. The extra pixels cost memory and time.
 
 ## License
 

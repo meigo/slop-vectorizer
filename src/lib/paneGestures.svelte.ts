@@ -33,6 +33,10 @@ export class PaneGestures {
 
   constructor(private pane: () => PaneState) {}
 
+  get active() {
+    return this.pointers.size > 0
+  }
+
   private point(el: HTMLElement, e: PointerEvent): Point {
     const r = el.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
@@ -87,6 +91,7 @@ export class PaneGestures {
 
   move = (e: PointerEvent) => {
     const s = this.pane()
+    if (e.pointerType === 'mouse' && !(e.buttons & 1)) this.up(e)
     const gz = this.gz
     if (gz && gz.id === e.pointerId && s.size) {
       s.oncircle?.(

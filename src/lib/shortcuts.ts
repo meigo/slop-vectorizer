@@ -7,6 +7,8 @@ export type Command = 'save' | 'saveAs' | 'open'
 
 /** The fields this reads from a KeyboardEvent; a test passes a plain object. */
 export interface KeyLike {
+  defaultPrevented?: boolean
+  isComposing?: boolean
   key: string
   code?: string
   metaKey?: boolean
@@ -33,6 +35,7 @@ export function isTypingTarget(el: EventTarget | null): boolean {
  *  layout when it is a Latin one (so AZERTY's S is S), else from the physical key: on a Russian
  *  layout Ctrl+S reports 'ы'. */
 export function commandFor(e: KeyLike): Command | null {
+  if (e.defaultPrevented || e.isComposing) return null
   const mod = e.metaKey || e.ctrlKey
   if (!mod || e.altKey) return null
   const typed = e.key.toLowerCase()

@@ -8,6 +8,8 @@ import type {
 
 export class VectorizerClient {
   private worker: Worker
+  private sentPalette?: RasterImage
+  private sentImage?: RasterImage
   private jobId = 0
   private pending: { reject: (e: Error) => void } | null = null
   // Set when the worker reports an error. Watched from the start: a worker whose script fails to
@@ -26,6 +28,8 @@ export class VectorizerClient {
       type: 'module',
     })
     this.failed = null
+    this.sentPalette = undefined
+    this.sentImage = undefined
     this.lastPre = undefined
     // A load failure is a plain Event with no message.
     w.onerror = (e) => {
@@ -50,11 +54,12 @@ export class VectorizerClient {
       this.pending = { reject }
       this.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
         const m = e.data
+        // Even a superseded job can provide the bitmap the next job reuses.
+        if (m.type === 'result' && !m.preKept) this.lastPre = m.preImage
         if (m.jobId !== jobId) return // stale
         if (m.type === 'progress') onProgress?.(m.stage)
         else if (m.type === 'result') {
           this.pending = null
-          this.lastPre = m.preKept ? this.lastPre : m.preImage
           resolve({ ...m.result, preImage: this.lastPre, palette: m.palette })
         } else {
           this.pending = null
@@ -63,15 +68,20 @@ export class VectorizerClient {
       }
       this.worker.postMessage({
         type: 'vectorize',
-        image,
+        // Raster buffers are immutable. Avoid cloning up to 64 MiB per slider edit.
+        ...(image !== this.sentImage && { image }),
         options,
         jobId,
-        ...(paletteImage ? { paletteImage } : {}),
+        ...(paletteImage && paletteImage !== this.sentPalette && { paletteImage }),
       })
+      this.sentImage = image
+      if (paletteImage) this.sentPalette = paletteImage
     })
   }
 
   cancel(): void {
+    this.worker.onmessage = null
+    this.worker.onerror = null
     this.worker.terminate()
     this.pending?.reject(new Error('cancelled'))
     this.pending = null

@@ -8,6 +8,8 @@ import type {
 import { newCache, runPipeline } from './pipeline/run'
 
 const cache = newCache()
+// Independent of the pipeline cache, which is invalidated on a failed job.
+let workingImage: RasterImage | undefined
 
 function run(
   image: RasterImage,
@@ -39,8 +41,10 @@ if (typeof self !== 'undefined' && 'postMessage' in self && typeof document === 
     const { image, options, jobId, paletteImage } = e.data
     let currentStage: StageName | 'unknown' = 'unknown'
     try {
+      if (image) workingImage = image
+      if (!workingImage) throw new Error('Missing working image')
       run(
-        image,
+        workingImage,
         options,
         (m) => {
           if (m.type === 'progress') currentStage = m.stage

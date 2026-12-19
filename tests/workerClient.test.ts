@@ -49,7 +49,7 @@ describe('VectorizerClient concurrent vectorize() calls', () => {
       result: { svg: '<svg/>', stats: { pathCount: 0, pointCount: 0, timings: {} } },
       palette: [],
     }
-    worker.onmessage?.({ data: result } as MessageEvent<WorkerResponse>)
+    worker.onmessage?.(new MessageEvent<WorkerResponse>('message', { data: result }))
 
     await expect(p2).resolves.toEqual({ ...result.result, palette: result.palette })
   })
@@ -69,7 +69,7 @@ describe('VectorizerClient concurrent vectorize() calls', () => {
       result: { svg: '<svg/>', stats: { pathCount: 0, pointCount: 0, timings: {} } },
       palette: [10, 20, 30, 240, 240, 240],
     }
-    worker.onmessage?.({ data: result } as MessageEvent<WorkerResponse>)
+    worker.onmessage?.(new MessageEvent<WorkerResponse>('message', { data: result }))
 
     const res = await promise
     expect(res.palette).toEqual([10, 20, 30, 240, 240, 240])
@@ -102,19 +102,72 @@ describe('VectorizerClient preprocessed bitmap', () => {
       palette: [],
     }
     const p1 = client.vectorize(image, DEFAULT_OPTIONS)
-    instances[0].onmessage?.({
-      data: { type: 'result', jobId: 1, ...base, preImage: pre },
-    } as MessageEvent<WorkerResponse>)
+    instances[0].onmessage?.(
+      new MessageEvent<WorkerResponse>('message', {
+        data: { type: 'result', jobId: 1, ...base, preImage: pre },
+      }),
+    )
     expect((await p1).preImage).toBe(pre)
     const p2 = client.vectorize(image, DEFAULT_OPTIONS)
-    instances[0].onmessage?.({
-      data: { type: 'result', jobId: 2, ...base, preKept: true },
-    } as MessageEvent<WorkerResponse>)
+    instances[0].onmessage?.(
+      new MessageEvent<WorkerResponse>('message', {
+        data: { type: 'result', jobId: 2, ...base, preKept: true },
+      }),
+    )
     expect((await p2).preImage).toBe(pre) // the same object: the panes don't redraw it
     const p3 = client.vectorize(image, DEFAULT_OPTIONS)
-    instances[0].onmessage?.({
-      data: { type: 'result', jobId: 3, ...base },
-    } as MessageEvent<WorkerResponse>)
+    instances[0].onmessage?.(
+      new MessageEvent<WorkerResponse>('message', {
+        data: { type: 'result', jobId: 3, ...base },
+      }),
+    )
     expect((await p3).preImage).toBeUndefined() // pre-effects off
   })
+})
+
+it('keeps the bitmap from a superseded job for the next cached preview', async () => {
+  const client = new VectorizerClient()
+  const worker = instances.at(-1)!
+  const first = client.vectorize(image, DEFAULT_OPTIONS)
+  const next = client.vectorize(image, DEFAULT_OPTIONS)
+  await expect(first).rejects.toThrow('cancelled')
+  expect(worker.posted[0].image).toBe(image)
+  expect(worker.posted[1].image).toBeUndefined()
+  const base = {
+    type: 'result' as const,
+    result: { svg: '<svg/>', stats: { pathCount: 0, pointCount: 0, timings: {} } },
+    palette: [],
+  }
+  worker.onmessage?.(
+    new MessageEvent<WorkerResponse>('message', {
+      data: { ...base, jobId: 1, preImage: image },
+    }),
+  )
+  worker.onmessage?.(
+    new MessageEvent<WorkerResponse>('message', { data: { ...base, jobId: 2, preKept: true } }),
+  )
+  expect((await next).preImage).toBe(image)
+  client.cancel()
+  const retry = client.vectorize(image, DEFAULT_OPTIONS)
+  expect(instances.at(-1)!.posted[0].image).toBe(image)
+  client.cancel()
+  await expect(retry).rejects.toThrow('cancelled')
+})
+
+it('sends the native palette once across scale changes and again after restart', async () => {
+  const client = new VectorizerClient()
+  const scaled = { width: 2, height: 2, data: new Uint8ClampedArray(16) }
+  const first = client.vectorize(image, DEFAULT_OPTIONS, undefined, image)
+  const next = client.vectorize(scaled, DEFAULT_OPTIONS, undefined, image)
+  await expect(first).rejects.toThrow('cancelled')
+  const worker = instances.at(-1)!
+  expect(worker.posted[0].paletteImage).toBe(image)
+  expect(worker.posted[1].paletteImage).toBeUndefined()
+  expect(worker.posted[1].image).toBe(scaled)
+  client.cancel()
+  await expect(next).rejects.toThrow('cancelled')
+  const retry = client.vectorize(scaled, DEFAULT_OPTIONS, undefined, image)
+  expect(instances.at(-1)!.posted[0].paletteImage).toBe(image)
+  client.cancel()
+  await expect(retry).rejects.toThrow('cancelled')
 })

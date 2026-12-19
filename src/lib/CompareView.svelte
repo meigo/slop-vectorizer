@@ -64,13 +64,15 @@
   bind:this={container}
   style:cursor={g.hoverCursor}
   onwheel={g.wheel}
-  onpointerdown={g.down}
+  onpointerdown={(e) => {
+    if (dividerPointer === null) g.down(e)
+  }}
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
   onlostpointercapture={up}
   onpointerleave={g.leave}
-  role="img"
+  role="group"
   aria-label="Compare original and vectorized"
 >
   <!-- clip-path lives on an UNtransformed wrapper so it stays in screen space
@@ -115,21 +117,21 @@
     style:left={`${divider}%`}
     onpointerdown={(e) => {
       e.stopPropagation()
+      if (dividerPointer !== null || g.active || e.button !== 0) return
       dividerPointer = e.pointerId
-      ;(e.target as Element).setPointerCapture(e.pointerId)
+      e.currentTarget.setPointerCapture(e.pointerId)
     }}
-    onpointermove={move}
-    onpointerup={up}
-    onpointercancel={up}
     onkeydown={(e) => {
-      if (e.key === 'ArrowLeft') divider = Math.max(2, divider - 2)
-      else if (e.key === 'ArrowRight') divider = Math.min(98, divider + 2)
+      if (e.key === 'Home') divider = 2
+      else if (e.key === 'End') divider = 98
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') divider = Math.max(2, divider - 2)
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') divider = Math.min(98, divider + 2)
       else return
       e.preventDefault()
     }}
     role="slider"
     aria-label="Comparison divider"
-    aria-orientation="vertical"
+    aria-orientation="horizontal"
     aria-valuenow={Math.round(divider)}
     aria-valuemin={2}
     aria-valuemax={98}
@@ -174,15 +176,15 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    width: 8px;
-    margin-left: -4px;
+    width: var(--ctl-h);
+    transform: translateX(-50%);
     cursor: col-resize;
     background: transparent;
   }
   .divider::after {
     content: '';
     position: absolute;
-    inset: 0 3px;
+    inset: 0 calc(50% - 1px);
     background: var(--color-accent);
   }
 </style>

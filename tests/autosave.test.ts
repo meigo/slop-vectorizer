@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { putAutosave, SaveGeneration, savedAtLabel } from '../src/lib/autosave'
+import { thumbnailPixels, putAutosave, SaveGeneration, savedAtLabel } from '../src/lib/autosave'
 
 describe('SaveGeneration', () => {
   it('only the newest write is current', () => {
@@ -54,6 +54,18 @@ describe('putAutosave', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('skips a superseded save while IndexedDB opens', async () => {
+    vi.stubGlobal('indexedDB', fakeDb('complete'))
+    try {
+      const generation = new SaveGeneration()
+      const ticket = generation.bump()
+      const write = putAutosave(rec, () => generation.isCurrent(ticket))
+      generation.bump()
+      expect(await write).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('reports a committed write as stored', async () => {
     vi.stubGlobal('indexedDB', fakeDb('complete'))
     try {
@@ -62,4 +74,15 @@ describe('putAutosave', () => {
       vi.unstubAllGlobals()
     }
   })
+})
+
+it('averages thumbnail pixels over white without changing the source', () => {
+  const data = new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 0, 0])
+  const thumb = thumbnailPixels({ width: 2, height: 1, data }, 1)
+  expect([...thumb.data]).toEqual([255, 128, 128, 255])
+  expect(data[7]).toBe(0)
+})
+it('bounds thumbnails of very wide images', () => {
+  const thumb = thumbnailPixels({ width: 4096, height: 1, data: new Uint8ClampedArray(4096 * 4) })
+  expect([thumb.width, thumb.height]).toEqual([160, 1])
 })

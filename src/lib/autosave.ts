@@ -1,6 +1,5 @@
 /** One autosave slot in IndexedDB, holding the very zip `packProject` writes plus a thumbnail —
- *  one serializer, so the slot can never drift from the file format. Storage failures are silent:
- *  the user did not ask for this save, so a private window simply has no Continue card. */
+ *  one serializer, so the slot can never drift from the file format. The editor reports failed writes without interrupting editing. */
 import type { RasterImage } from '../types'
 
 const DB = 'slop-vectorizer'
@@ -36,9 +35,11 @@ function open(): Promise<IDBDatabase> {
 async function withStore<T>(
   mode: IDBTransactionMode,
   fn: (s: IDBObjectStore) => IDBRequest,
+  current = () => true,
 ): Promise<T> {
   const db = await open()
   try {
+    if (!current()) throw new Error('Superseded autosave')
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode)
       const req = fn(tx.objectStore(STORE))
@@ -52,12 +53,11 @@ async function withStore<T>(
   }
 }
 
-export async function putAutosave(rec: AutosaveRecord): Promise<boolean> {
+export async function putAutosave(rec: AutosaveRecord, current?: () => boolean): Promise<boolean> {
   try {
-    await withStore('readwrite', (s) => s.put(rec, KEY))
+    await withStore('readwrite', (s) => s.put(rec, KEY), current)
     return true
   } catch {
-    // Storage unavailable (private window, blocked site data): nothing to tell the user.
     return false
   }
 }
@@ -65,7 +65,13 @@ export async function putAutosave(rec: AutosaveRecord): Promise<boolean> {
 export async function getAutosave(): Promise<AutosaveRecord | null> {
   try {
     const rec = await withStore<AutosaveRecord | undefined>('readonly', (s) => s.get(KEY))
-    return rec?.zip instanceof Blob && typeof rec.savedAt === 'number' ? rec : null
+    if (!(rec?.zip instanceof Blob) || !Number.isFinite(rec.savedAt)) return null
+    return {
+      ...rec,
+      name: typeof rec.name === 'string' ? rec.name : undefined,
+      sourceName: typeof rec.sourceName === 'string' ? rec.sourceName : '',
+      thumb: rec.thumb instanceof Blob ? rec.thumb : null,
+    }
   } catch {
     return null
   }
@@ -82,23 +88,47 @@ export class SaveGeneration {
   }
 }
 
-/** A small JPEG for the Continue card; null when canvas encoding is unavailable. */
+/** Sample a small grid in each thumbnail pixel, compositing onto white for JPEG.
+ * Auxiliary storage stays proportional to the thumbnail, even at 4096². */
+export function thumbnailPixels(image: RasterImage, max = 160): RasterImage {
+  const scale = Math.min(1, max / Math.max(image.width, image.height))
+  const width = Math.max(1, Math.round(image.width * scale))
+  const height = Math.max(1, Math.round(image.height * scale))
+  const data = new Uint8ClampedArray(width * height * 4)
+  const nx = Math.min(4, Math.ceil(image.width / width))
+  const ny = Math.min(4, Math.ceil(image.height / height))
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      let r = 0,
+        g = 0,
+        b = 0
+      for (let j = 0; j < ny; j++) {
+        const sy = Math.floor(((y + (j + 0.5) / ny) * image.height) / height)
+        for (let i = 0; i < nx; i++) {
+          const sx = Math.floor(((x + (i + 0.5) / nx) * image.width) / width)
+          const p = 4 * (sy * image.width + sx)
+          const a = image.data[p + 3] / 255
+          r += 255 + (image.data[p] - 255) * a
+          g += 255 + (image.data[p + 1] - 255) * a
+          b += 255 + (image.data[p + 2] - 255) * a
+        }
+      }
+      const offset = 4 * (y * width + x)
+      data[offset] = r / (nx * ny)
+      data[offset + 1] = g / (nx * ny)
+      data[offset + 2] = b / (nx * ny)
+      data[offset + 3] = 255
+    }
+  return { width, height, data }
+}
+
 export async function makeThumb(image: RasterImage, max = 160): Promise<Blob | null> {
   try {
-    const scale = Math.min(1, max / Math.max(image.width, image.height))
-    const w = Math.max(1, Math.round(image.width * scale))
-    const h = Math.max(1, Math.round(image.height * scale))
-    const full = new OffscreenCanvas(image.width, image.height)
-    full
+    const { width, height, data } = thumbnailPixels(image, max)
+    const small = new OffscreenCanvas(width, height)
+    small
       .getContext('2d')!
-      .putImageData(
-        new ImageData(image.data as Uint8ClampedArray<ArrayBuffer>, image.width, image.height),
-        0,
-        0,
-      )
-    const small = new OffscreenCanvas(w, h)
-    const ctx = small.getContext('2d')!
-    ctx.drawImage(full, 0, 0, w, h)
+      .putImageData(new ImageData(data as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0)
     return await small.convertToBlob({ type: 'image/jpeg', quality: 0.7 })
   } catch {
     return null

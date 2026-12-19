@@ -173,3 +173,22 @@ describe('gap closing', () => {
     expect(inkRegionCount(img, 4)).toBe(2) // anchor + one connected stroke
   })
 })
+
+it('matches compacted region sizes to final labels after multiple merges', () => {
+  const width = 41,
+    height = 39
+  const random = mulberry32(42)
+  const data = new Uint8ClampedArray(width * height * 4)
+  const palette = { k: 2, colors: new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]) }
+  for (let i = 0; i < data.length; i += 4) {
+    const v = random() < 0.5 ? 0 : 255
+    data.set([v, v, v, 255], i)
+  }
+  for (const threshold of [1, 4, 32, 64]) {
+    const seg = segmentImage({ width, height, data }, palette, threshold)
+    const counts = new Int32Array(seg.regionCount)
+    for (const id of seg.labelMap) counts[id]++
+    expect(counts).toEqual(seg.regionSize)
+    expect(counts.every((n) => n > 0)).toBe(true)
+  }
+})

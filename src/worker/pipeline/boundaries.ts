@@ -67,8 +67,17 @@ export function extractBoundaries(
     if (ra < 0 || rb < 0) return [mx, my]
     const ca = seg.regionColor[ra],
       cb = seg.regionColor[rb]
-    const fa = coverage(ax, ay, ca, cb) // fraction of A-color in pixel a
-    const fb = coverage(bx, by, ca, cb) // fraction of A-color in pixel b
+    let fa = coverage(ax, ay, ca, cb) // fraction of A-color in pixel a
+    let fb = coverage(bx, by, ca, cb) // fraction of A-color in pixel b
+    // A one-pixel stroke has two edges in this footprint. When ink spills into
+    // the next pixel, the missing coverage in its center belongs to the opposite
+    // edge. Count that spill only once, capped by the center's missing fraction.
+    if (ca !== cb && fa < 1 && fb > 0) {
+      const prev = lab(2 * ax - bx, 2 * ay - by)
+      const next = lab(2 * bx - ax, 2 * by - ay)
+      if (prev >= 0 && seg.regionColor[prev] === cb && next === rb) fa += Math.min(1 - fa, fb)
+      else if (next >= 0 && seg.regionColor[next] === ca && prev === ra) fb -= Math.min(1 - fa, fb)
+    }
     const t = Math.max(-0.5, Math.min(1.5, fa + fb - 0.5))
     return [mx + (bx - ax) * (t - 0.5), my + (by - ay) * (t - 0.5)]
   }

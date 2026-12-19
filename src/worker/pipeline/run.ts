@@ -20,6 +20,7 @@ import {
   effectiveCircles,
   type PreOptions,
 } from './preprocess'
+import { detectGradient, gradientSvg, type Gradient } from './gradient'
 import { estimatePalette } from './palette'
 import { segmentImage } from './segment'
 import { extractBoundaries, loopPointsOf } from './boundaries'
@@ -58,6 +59,7 @@ export interface PipelineCache {
   palIsWorking?: boolean // the palette source has the working image's pixels (×1)
   workTones?: Tones // the working image's flattened + blurred tones
   palTones?: Tones // the palette source's
+  gradient?: Gradient | null
   palette?: Palette
   seg?: Segmentation
   bounds?: Boundaries
@@ -87,7 +89,7 @@ function preparedFor(kept: Prepared | undefined, src: RasterImage, keepAlpha: bo
 }
 
 /** The tones for these settings: the kept ones while flatten and blur are unchanged. Kept only
- *  while one of them is on; without either they are a plain copy, not worth the memory. */
+ *  while one of them is on; without either we read the prepared pixels directly. */
 function tonesFor(kept: Tones | undefined, image: RasterImage, flatten: number, blur: number) {
   if (flatten === 0 && blur === 0) return undefined
   if (kept && kept.flatten === flatten && kept.blur === blur) return kept
@@ -145,7 +147,7 @@ export function runPipeline(
     onProgress?.(name)
     const t0 = performance.now()
     const r = fn()
-    timings[name] = performance.now() - t0
+    timings[name] = (timings[name] ?? 0) + (performance.now() - t0)
     return r
   }
   const preOpts: PreOptions = {
@@ -159,9 +161,16 @@ export function runPipeline(
   const identity = isIdentityPre(preOpts)
   // The palette never sees local circles (spec: palette ignores local levels).
   const palOpts = globalPre(preOpts)
-  const palIdentity = isIdentityPre(palOpts)
-  const palBase =
-    cache.palImage && (cache.palWork = preparedFor(cache.palWork, cache.palImage, keepAlpha)).out
+  // At native scale both inputs share prepared pixels and the expensive blur.
+  // Local circles affect only the final levels pass, so tones are still reusable.
+  if (cache.palIsWorking) {
+    cache.palPre = undefined
+    cache.palWork = cache.work
+    cache.palTones = undefined
+  } else if (cache.palImage) {
+    cache.palWork = preparedFor(cache.palWork, cache.palImage, keepAlpha)
+  }
+  const palBase = cache.palWork?.out
   // The ×1 source's blur, converted from working-image pixels: it changes with the scale too.
   const srcOpts = palBase && palettePre(preOpts, palBase.width, image.width)
   const srcBlurChanged = !!srcOpts && cache.palBlur !== srcOpts.blurRadius
@@ -182,6 +191,9 @@ export function runPipeline(
   // A new palette always re-segments, even of the same working image.
   const fromIdx = Math.min(ORDER.indexOf(from), paletteDirty ? ORDER.indexOf('palette') : Infinity)
   const preRan = fromIdx <= ORDER.indexOf('pre') || !cache.pre
+  if (options.flatten === 0 && options.blurRadius === 0) {
+    cache.workTones = cache.palTones = undefined
+  }
   if (preRan) {
     cache.pre = identity
       ? work
@@ -189,30 +201,48 @@ export function runPipeline(
           cache.workTones = tonesFor(cache.workTones, work, options.flatten, options.blurRadius)
           return preprocess(work, preOpts, cache.workTones?.tones)
         })
-    cache.preShown = keepAlpha ? unpremultiply(cache.pre) : cache.pre
+    cache.preShown = identity ? undefined : keepAlpha ? unpremultiply(cache.pre) : cache.pre
   }
   const src = cache.pre!
+  if (preRan) cache.gradient = undefined
+  const stacked = options.stackedShapes && !keepAlpha
+  if (options.colorCount === 'gradient' && (!options.transparentBg || stacked)) {
+    if (cache.gradient === undefined) cache.gradient = stage('palette', () => detectGradient(src))
+    const gradient = cache.gradient
+    if (gradient) {
+      // A later return to flat fills must rebuild segmentation, even on the same image.
+      cache.palette = undefined
+      cache.image = image
+      cache.options = options
+      const svg = stage('svg', () =>
+        gradientSvg(gradient, image.width, image.height, options.colorOverrides),
+      )
+      return {
+        result: { svg, stats: { gradient: gradient.kind, pathCount: 1, pointCount: 4, timings } },
+        preImage: cache.preShown,
+        preRan,
+        palette: gradient.colors,
+      }
+    }
+  }
   const noCircles = effectiveCircles(options).length === 0
   if (paletteDirty)
     cache.palette = stage('palette', () => {
       if (srcOpts) cache.palBlur = srcOpts.blurRadius
-      const fromSource = () => {
-        cache.palTones = tonesFor(cache.palTones, palBase!, srcOpts!.flatten, srcOpts!.blurRadius)
-        return preprocess(palBase!, srcOpts!, cache.palTones?.tones)
+      let palInput = src
+      if (palBase && srcOpts && !cache.palIsWorking) {
+        if (!cache.palPre) {
+          cache.palTones = tonesFor(cache.palTones, palBase, srcOpts.flatten, srcOpts.blurRadius)
+          cache.palPre = preprocess(palBase, srcOpts, cache.palTones?.tones)
+        }
+        palInput = cache.palPre
+      } else if (!noCircles) {
+        palInput = preprocess(work, palOpts, cache.workTones?.tones)
       }
-      const palInput =
-        palBase && !(cache.palIsWorking && noCircles)
-          ? isIdentityPre(srcOpts!)
-            ? palBase
-            : (cache.palPre ??= fromSource())
-          : // No distinct palette source (or it is the working image): use the working image,
-            // but still strip the circles when any are set — the palette never sees local levels.
-            noCircles
-            ? src
-            : palIdentity
-              ? work
-              : preprocess(work, palOpts, cache.workTones?.tones)
-      return estimatePalette(palInput, options.colorCount)
+      return estimatePalette(
+        palInput,
+        options.colorCount === 'gradient' ? 'auto' : options.colorCount,
+      )
     })
   if (fromIdx <= ORDER.indexOf('segment') || !cache.seg)
     cache.seg = stage('segment', () =>
@@ -243,8 +273,6 @@ export function runPipeline(
   }
   const maxErrorPx = 0.25 + 1.75 * options.smoothness
   let pointCount = 0
-  // Translucent fills can't stack: a band painted over the solid one beneath it shows both.
-  const stacked = options.stackedShapes && !keepAlpha
   const paths = stage('fit', () => {
     // Each arc is fitted once, in its stored direction; the region that traverses it
     // backwards reuses the same cubics reversed exactly, so a shared boundary is the
@@ -298,6 +326,7 @@ export function runPipeline(
 }
 
 export function sameImageData(a: RasterImage | null, b: RasterImage): boolean {
+  if (a === b) return true
   if (!a || a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length)
     return false
   // full compare with early exit — a sampled probe can miss a small localized edit

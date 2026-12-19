@@ -13,6 +13,7 @@
   import { maxGapClosing, SCALE_OPTIONS } from './decode'
   import { IDENTITY_PRE } from '../worker/pipeline/preprocess'
   import { overrideFill } from '../worker/pipeline/svg'
+  import { MAX_CIRCLES } from './project'
   import FileMenu from './FileMenu.svelte'
   import { sliderFill } from './sliderFill'
 
@@ -211,7 +212,7 @@
         <button
           class="unmodified"
           class:ui-on={showUnmodified && hasAdjustments}
-          aria-pressed={showUnmodified}
+          aria-pressed={showUnmodified && hasAdjustments}
           disabled={!hasAdjustments}
           title={hasAdjustments
             ? 'Show the input without Input adjustments (view only)'
@@ -228,19 +229,27 @@
       <label class="select-row">
         <span class="name">Colors</span>
         <select
-          value={options.colorCount === 'auto' ? 'auto' : String(options.colorCount)}
+          value={String(options.colorCount)}
           onchange={(e) => {
             const v = (e.target as HTMLSelectElement).value
-            options.colorCount = v === 'auto' ? 'auto' : Number(v)
+            options.colorCount = v === 'auto' || v === 'gradient' ? v : Number(v)
             onchange()
           }}
         >
           <option value="auto">auto</option>
+          <option value="gradient">auto + gradients</option>
           {#each Array.from({ length: 15 }, (_, i) => i + 2) as k}
             <option value={String(k)}>{k}</option>
           {/each}
         </select>
       </label>
+      {#if options.colorCount === 'gradient'}
+        <p class="hint">
+          {stats?.gradient
+            ? `Detected a ${stats.gradient} gradient. Edit the swatches below.`
+            : 'Using auto colors. Detection supports a full linear ramp or, with Keep transparency, a single radial fade.'}
+        </p>
+      {/if}
       {#if palette && palette.length >= 4}
         <div class="swatches">
           {#each { length: palette.length / 4 } as _, i}
@@ -260,6 +269,7 @@
               >
                 <input
                   type="color"
+                  aria-label={`Palette color ${i + 1}, ${effective}`}
                   value={effective}
                   oninput={(e) => setOverride(i, (e.target as HTMLInputElement).value)}
                 />
@@ -316,8 +326,12 @@
     <h2 class="section-head">
       Local levels
       <span class="head-actions">
-        <button class="icon-btn" title="Add a circle" aria-label="Add a circle" onclick={onadd}
-          ><Plus size={14} /></button
+        <button
+          class="icon-btn"
+          disabled={circles.length >= MAX_CIRCLES}
+          title={circles.length >= MAX_CIRCLES ? '256 circle limit reached' : 'Add a circle'}
+          aria-label="Add a circle"
+          onclick={onadd}><Plus size={14} /></button
         >
         <button
           class="icon-btn"
@@ -387,7 +401,7 @@
       >
       <button
         class:ui-on={stacked}
-        aria-pressed={options.stackedShapes}
+        aria-pressed={stacked}
         disabled={options.keepAlpha}
         title={options.keepAlpha ? 'Not used with Keep transparency' : undefined}
         onclick={() => {
@@ -397,7 +411,7 @@
       >
       <button
         class:ui-on={options.mergePaths && !stacked}
-        aria-pressed={options.mergePaths}
+        aria-pressed={options.mergePaths && !stacked}
         disabled={stacked}
         title={stacked ? 'Not used with stacked shapes' : undefined}
         onclick={() => {
@@ -407,7 +421,7 @@
       >
       <button
         class:ui-on={options.transparentBg && !stacked}
-        aria-pressed={options.transparentBg}
+        aria-pressed={options.transparentBg && !stacked}
         disabled={stacked}
         title={stacked ? 'Not used with stacked shapes' : undefined}
         onclick={() => {
@@ -566,8 +580,8 @@
     align-items: center;
   }
   .swatch {
-    width: 22px;
-    height: 22px;
+    width: calc(var(--ctl-h) - 2px);
+    height: calc(var(--ctl-h) - 2px);
     border: 1px solid var(--color-line);
     border-radius: 4px;
     cursor: pointer;
@@ -588,6 +602,10 @@
     inset: -3px;
     border: 2px solid var(--color-accent);
     border-radius: 6px;
+  }
+  .swatch:focus-within {
+    outline: 2px solid var(--color-text);
+    outline-offset: 3px;
   }
   .swatch input {
     opacity: 0;
@@ -611,6 +629,7 @@
     border-top: 1px solid var(--color-line);
   }
   .save-buttons {
+    flex-wrap: wrap;
     display: flex;
     gap: 6px;
   }

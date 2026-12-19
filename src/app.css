@@ -56,15 +56,17 @@ input[type='range'] {
   --slider-fill: color-mix(in srgb, var(--color-accent) 50%, var(--slider-track));
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
+  height: var(--ctl-h);
+  min-width: 0;
   margin: 0;
   border-radius: 999px;
   background: linear-gradient(
-    to right,
-    var(--slider-track) 0 var(--fill-from, 0%),
-    var(--slider-fill) var(--fill-from, 0%) var(--fill-to, 0%),
-    var(--slider-track) var(--fill-to, 0%) 100%
-  );
+      to right,
+      var(--slider-track) 0 var(--fill-from, 0%),
+      var(--slider-fill) var(--fill-from, 0%) var(--fill-to, 0%),
+      var(--slider-track) var(--fill-to, 0%) 100%
+    )
+    center / 100% 4px no-repeat;
   cursor: pointer;
 }
 input[type='range']::-webkit-slider-thumb {

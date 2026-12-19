@@ -76,22 +76,25 @@ export async function fileToRasterImage(file: Blob, scale: number = 1): Promise<
   } catch {
     throw new Error('undecodable')
   }
-  const { w, h, clamped } = scaledDims(bmp.width, bmp.height, scale)
-  let src: ImageBitmap | OffscreenCanvas = bmp
-  let canvas!: OffscreenCanvas
-  let ctx!: OffscreenCanvasRenderingContext2D
-  // Transparency is kept: the pipeline either traces it or composites onto white itself
-  // (worker/pipeline/alpha.ts), so the Keep transparency toggle needs no re-decode. Canvas
-  // resamples premultiplied, so the steps don't bleed colour in from transparent pixels.
-  for (const step of resampleSteps(bmp.width, bmp.height, w, h)) {
-    canvas = new OffscreenCanvas(step.w, step.h)
-    ctx = canvas.getContext('2d')!
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(src, 0, 0, step.w, step.h)
-    src = canvas
+  try {
+    const { w, h, clamped } = scaledDims(bmp.width, bmp.height, scale)
+    let src: ImageBitmap | OffscreenCanvas = bmp
+    let canvas!: OffscreenCanvas
+    let ctx!: OffscreenCanvasRenderingContext2D
+    // Transparency is kept: the pipeline either traces it or composites onto white itself
+    // (worker/pipeline/alpha.ts), so the Keep transparency toggle needs no re-decode. Canvas
+    // resamples premultiplied, so the steps don't bleed colour in from transparent pixels.
+    for (const step of resampleSteps(bmp.width, bmp.height, w, h)) {
+      canvas = new OffscreenCanvas(step.w, step.h)
+      ctx = canvas.getContext('2d')!
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(src, 0, 0, step.w, step.h)
+      src = canvas
+    }
+    const data = ctx.getImageData(0, 0, w, h)
+    return { image: { width: w, height: h, data: data.data }, clamped }
+  } finally {
+    bmp.close()
   }
-  bmp.close()
-  const data = ctx.getImageData(0, 0, w, h)
-  return { image: { width: w, height: h, data: data.data }, clamped }
 }

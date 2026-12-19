@@ -351,3 +351,35 @@ describe('entries the unzip admits', () => {
     expect(new Uint8Array(await back.source.arrayBuffer())).toEqual(bytes)
   })
 })
+
+describe('project recovery', () => {
+  it('reports null metadata as a damaged project', async () => {
+    const blob = new Blob([zipSync({ 'project.json': strToU8('null'), 'source.png': bytes })])
+    await expect(unpackProject(blob)).rejects.toThrow(/damaged/)
+  })
+  it('checks settings size on save and open', async () => {
+    const name = 'x'.repeat(1024 * 1024)
+    await expect(packProject(data({ name }))).rejects.toThrow(/1 MiB/)
+    const blob = new Blob([
+      zipSync({ 'project.json': strToU8(JSON.stringify({ name })), 'source.png': bytes }),
+    ])
+    await expect(unpackProject(blob)).rejects.toThrow(/1 MiB/)
+  })
+  it('rejects large archives before reading and large images before packing', async () => {
+    class LargeBlob extends Blob {
+      override get size() {
+        return 259 * 1024 * 1024
+      }
+    }
+    await expect(unpackProject(new LargeBlob())).rejects.toThrow(/258 MiB/)
+    await expect(packProject(data({ source: new LargeBlob() }))).rejects.toThrow(/256 MiB/)
+  })
+  it('bounds local levels and palette overrides', async () => {
+    const d = data()
+    d.options.localCircles = [{ ...circle, blackPoint: -10, whitePoint: 999 }]
+    d.options.colorOverrides = Array(100).fill('#123456')
+    const restored = await unpackProject(await packProject(d))
+    expect(restored.options.localCircles[0]).toMatchObject({ blackPoint: 0, whitePoint: 255 })
+    expect(restored.options.colorOverrides).toHaveLength(32)
+  })
+})

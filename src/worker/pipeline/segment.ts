@@ -27,7 +27,8 @@ export function segmentImage(
 ): Segmentation {
   const { width: w, height: h, data } = image
   const n = w * h
-  const colorIdx = new Int32Array(n)
+  // A palette has at most 32 entries. Region IDs below still need 32 bits.
+  const colorIdx = new Uint8Array(n)
   const pm = premultipliedPalette(palette)
   for (let p = 0; p < n; p++) colorIdx[p] = nearestPaletteIndex(pm, palette.k, data, 4 * p)
 
@@ -74,6 +75,15 @@ export function segmentImage(
     colors.push(c)
   }
 
+  // Clean artwork often has no specks. Labels are already contiguous in this case.
+  if (!sizes.some((size) => size < despeckleSize))
+    return {
+      labelMap: label,
+      regionCount,
+      regionColor: Int32Array.from(colors),
+      regionSize: Int32Array.from(sizes),
+    }
+
   // Despeckle: repeatedly absorb small regions into the neighbor sharing the longest border
   const alias = new Int32Array(regionCount)
   for (let i = 0; i < regionCount; i++) alias[i] = i
@@ -104,7 +114,8 @@ export function segmentImage(
       if (sizes[r] < despeckleSize) start[r + 1]++
     }
     for (let i = 0; i < regionCount; i++) start[i + 1] += start[i]
-    const pix = new Int32Array(start[regionCount])
+    if (start[regionCount] === 0) break
+    const pix = stack // flood fill is finished, and each pixel occurs at most once
     const fill = start.slice(0, regionCount)
     for (let p = 0; p < n; p++) {
       const r = find(label[p])
@@ -168,17 +179,17 @@ export function segmentImage(
   const remap = new Int32Array(regionCount).fill(-1)
   let compactCount = 0
   for (let i = 0; i < regionCount; i++) if (find(i) === i) remap[i] = compactCount++
-  const labelMap = new Int32Array(n)
   const regionColor = new Int32Array(compactCount)
   const regionSize = new Int32Array(compactCount)
-  for (let p = 0; p < n; p++) {
-    const r = remap[find(label[p])]
-    labelMap[p] = r
-    regionSize[r]++
+  // Merging already maintains the winning region's size and color.
+  for (let i = 0; i < regionCount; i++) {
+    const id = remap[i]
+    if (id === -1) continue
+    regionSize[id] = sizes[i]
+    regionColor[id] = colors[i]
   }
-  for (let i = 0; i < regionCount; i++)
-    if (remap[find(i)] !== -1) regionColor[remap[find(i)]] = colors[find(i)]
-  return { labelMap, regionColor, regionSize, regionCount: compactCount }
+  for (let p = 0; p < n; p++) label[p] = remap[find(label[p])]
+  return { labelMap: label, regionColor, regionSize, regionCount: compactCount }
 }
 
 /** Chebyshev-window min/max filter, two 1-D passes. isMax=true → dilate, false → erode. */
@@ -228,7 +239,7 @@ function minMaxFilter(
  * companion — flattening and darkening gap profiles before segmentation so more of each gap
  * survives the guard here.
  */
-function closeGaps(colorIdx: Int32Array, image: RasterImage, palette: Palette, r: number): void {
+function closeGaps(colorIdx: Uint8Array, image: RasterImage, palette: Palette, r: number): void {
   const { width: w, height: h, data } = image
   const n = w * h
   const freq = new Int32Array(palette.k)

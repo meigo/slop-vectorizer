@@ -287,3 +287,23 @@ describe('extractBoundaries: region emission order', () => {
     }
   })
 })
+
+it.each([0.3, -0.3])('keeps both sides of a one-pixel stroke shifted by %f', (shift) => {
+  const image = renderShape(
+    40,
+    12,
+    (_x, y) => y >= 5 + shift && y < 6 + shift,
+    [0, 0, 0],
+    [255, 255, 255],
+  )
+  const palette = { k: 2, colors: new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255]) }
+  const seg = segmentImage(image, palette, 1)
+  const bounds = extractBoundaries(image, seg, palette)
+  const ink = bounds.regions.find((r) => seg.regionColor[r.region] === 0)!
+  const points = loopPointsOf(bounds.arcs, ink.loops[0])
+  const ys = []
+  for (let i = 0; i < points.length; i += 2)
+    if (points[i] > 10 && points[i] < 30) ys.push(points[i + 1])
+  expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(1, 2)
+  expect(Math.abs(Math.min(...ys) - 5 - shift)).toBeLessThan(0.1)
+})

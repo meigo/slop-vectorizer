@@ -1,4 +1,4 @@
-import type { RasterImage, Palette } from '../../types'
+import { MAX_COLORS, type RasterImage, type Palette } from '../../types'
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0
@@ -92,6 +92,7 @@ function lloyd(samples: Float64Array, centers: Float64Array, k: number, iters: n
     sse = 0
   for (let iter = 0; iter < iters; iter++) {
     sse = 0
+    let changed = iter === 0
     for (let i = 0; i < n; i++) {
       let best = 0,
         bestD = Infinity
@@ -106,9 +107,12 @@ function lloyd(samples: Float64Array, centers: Float64Array, k: number, iters: n
           best = c
         }
       }
+      if (assign[i] !== best) changed = true
       assign[i] = best
       sse += bestD
     }
+    // Same membership means identical centroids. SSE above already uses those means.
+    if (!changed) break
     const sums = new Float64Array(k * 4)
     counts = new Int32Array(k)
     for (let i = 0; i < n; i++) {
@@ -283,8 +287,6 @@ function alphaSnaps(samples: Float64Array, assign: Int32Array, k: number): Int32
 const INK_TOL = 40
 /** Pixels fainter than this have too few bits of colour to say whose edge they are. */
 const MIN_INK_ALPHA = 16
-/** The palette never grows past this, however many inks × bands the image asks for. */
-const MAX_COLORS = 32
 
 /**
  * Add the bands the quantizer could not see. The palette's translucent entries come from flat
@@ -394,7 +396,7 @@ export function estimatePalette(image: RasterImage, colorCount: number | 'auto')
     return toPalette(k, fitPalette(image, base, k, 12345))
   }
   // Auto-k: smallest k whose RMS per-pixel distance is below threshold (flat art hits ~0 at true k)
-  for (let k = 2; k <= 16; k++) {
+  for (let k = 2; k < 16; k++) {
     const fit = fitPalette(image, base, k, 12345)
     if (Math.sqrt(fit.sse / fit.n) < 8) return toPalette(k, fit)
   }

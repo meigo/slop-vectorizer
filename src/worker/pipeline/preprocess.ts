@@ -101,13 +101,14 @@ const clampi = (i: number, n: number) => (i < 0 ? 0 : i >= n ? n - 1 : i)
  *  (RGB, or premultiplied RGBA), edge-clamped. */
 function boxBlurPass(
   src: Float32Array,
+  tmp: Float32Array,
   w: number,
   h: number,
   r: number,
   channels: number,
-): Float32Array {
-  const tmp = new Float32Array(new ArrayBuffer(src.length * 4))
-  const out = new Float32Array(new ArrayBuffer(src.length * 4))
+): void {
+  // The horizontal pass finishes reading src before the vertical pass
+  // writes back into it. Only the scratch buffer is shared between passes.
   const norm = 1 / (2 * r + 1)
   for (let y = 0; y < h; y++) {
     const row = y * w
@@ -125,12 +126,11 @@ function boxBlurPass(
       let sum = 0
       for (let y = -r; y <= r; y++) sum += tmp[(clampi(y, h) * w + x) * 4 + c]
       for (let y = 0; y < h; y++) {
-        out[(y * w + x) * 4 + c] = sum * norm
+        src[(y * w + x) * 4 + c] = sum * norm
         sum += tmp[(clampi(y + r + 1, h) * w + x) * 4 + c] - tmp[(clampi(y - r, h) * w + x) * 4 + c]
       }
     }
   }
-  return out
 }
 
 // --- Illumination flattening ---------------------------------------------------
@@ -347,11 +347,8 @@ function boxesForGauss(sigma: number, n: number): number[] {
   return widths
 }
 
-/** preBase's output: RGB (3 floats a pixel), and alpha (1 a pixel) when the image has any. */
-export interface PreTones {
-  rgb: Float32Array
-  alpha: Float32Array | null
-}
+/** Interleaved RGBA. Levels-only edits read the prepared pixels directly. */
+export type PreTones = Float32Array | Uint8ClampedArray
 
 /**
  * The tones preprocess levels from: the image's RGB as floats, flattened and blurred. They depend
@@ -362,36 +359,28 @@ export interface PreTones {
  */
 export function preBase(image: RasterImage, flatten: number, blurRadius: number): PreTones {
   const { width: w, height: h } = image
-  const hasAlpha = !isOpaque(image)
-  const data = new Float32Array(w * h * 4)
-  for (let i = 0; i < image.data.length; i++) data[i] = image.data[i]
-  let working: Float32Array = data
-  // Before blur and levels: those read the corrected tones, and the fit wants the
-  // raw grain rather than a blurred version of it.
+  if (flatten === 0 && blurRadius === 0) return image.data
+  const working = new Float32Array(image.data)
   if (flatten > 0) flattenIllumination(working, w, h, flatten)
   if (blurRadius > 0) {
+    const channels = isOpaque(image) ? 3 : 4
+    let scratch: Float32Array | undefined
     for (const width of boxesForGauss(blurRadius, 3)) {
       const r = (width - 1) / 2
-      if (r > 0) working = boxBlurPass(working, w, h, r, hasAlpha ? 4 : 3)
+      if (r > 0) {
+        scratch ??= new Float32Array(working.length)
+        boxBlurPass(working, scratch, w, h, r, channels)
+      }
     }
   }
-  const rgb = new Float32Array(w * h * 3)
-  for (let p = 0, q = 0; q < rgb.length; p += 4, q += 3) {
-    rgb[q] = working[p]
-    rgb[q + 1] = working[p + 1]
-    rgb[q + 2] = working[p + 2]
-  }
-  if (!hasAlpha) return { rgb, alpha: null }
-  const alpha = new Float32Array(w * h)
-  for (let i = 0; i < alpha.length; i++) alpha[i] = working[4 * i + 3]
-  return { rgb, alpha }
+  return working
 }
 
 /** `base` is preBase(image, opts.flatten, opts.blurRadius) when the caller kept it. */
 export function preprocess(image: RasterImage, opts: PreOptions, base?: PreTones): RasterImage {
   if (isIdentityPre(opts)) return image
   const { width: w, height: h } = image
-  const { rgb: working, alpha } = base ?? preBase(image, opts.flatten, opts.blurRadius)
+  const working = base ?? preBase(image, opts.flatten, opts.blurRadius)
   const black = opts.blackPoint
   const white = Math.max(opts.whitePoint, black + 1)
   const scale = 255 / (white - black)
@@ -437,12 +426,11 @@ export function preprocess(image: RasterImage, opts: PreOptions, base?: PreTones
       }
     }
     for (let x = 0; x < w; x++, p += 4) {
-      const q = (p >> 2) * 3
-      let r = working[q],
-        g = working[q + 1],
-        b = working[q + 2]
+      let r = working[p],
+        g = working[p + 1],
+        b = working[p + 2]
       // Premultiplied: levels and saturation act on the straight colour, then alpha goes back on.
-      const a = alpha ? Math.min(255, alpha[p >> 2]) : 255
+      const a = Math.min(255, working[p + 3])
       if (a < 255) {
         if (a <= 0) continue // out is already (0,0,0,0)
         r *= 255 / a

@@ -175,6 +175,44 @@ describe('cached runs match fresh ones', () => {
     whitePoint: 220,
     hidden: false,
   }
+  it('shares native-scale tones, releases them on reset and matches fresh traces across scales', () => {
+    const cache = newCache()
+    const source = art(1)
+    const scaled = art(2)
+    for (const image of [source, scaled]) {
+      for (let p = 3; p < image.data.length; p += 4) image.data[p] = p % 256
+    }
+    const adjusted = { ...DEFAULT_OPTIONS, keepAlpha: true, blurRadius: 2, localCircles: [circle] }
+    for (const image of [source, scaled, source]) {
+      for (const options of [
+        adjusted,
+        { ...adjusted, keepAlpha: false },
+        adjusted,
+        DEFAULT_OPTIONS,
+      ]) {
+        const cached = runPipeline(
+          cache,
+          image,
+          options,
+          undefined,
+          cache.palImage ? undefined : source,
+        )
+        const fresh = runPipeline(newCache(), image, options, undefined, source)
+        expect(cached.result.svg).toBe(fresh.result.svg)
+        expect(cached.palette).toEqual(fresh.palette)
+        expect(cached.preImage?.data).toEqual(fresh.preImage?.data)
+        if (image === source) {
+          expect(cache.palWork).toBe(cache.work)
+          expect(cache.palTones).toBeUndefined()
+        }
+        if (options === DEFAULT_OPTIONS) {
+          expect(cache.workTones).toBeUndefined()
+          expect(cache.palTones).toBeUndefined()
+          expect(cache.preShown).toBeUndefined()
+        }
+      }
+    }
+  })
   const steps: Partial<typeof DEFAULT_OPTIONS>[] = [
     {},
     { blurRadius: 2 },

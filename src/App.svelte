@@ -17,17 +17,11 @@
     type StageName,
   } from './types'
   import { matchPalettes, permuteOverrides, remapOverrides } from './lib/paletteRemap'
-  import { saveToFilesAvailable } from './lib/share'
+  import { Exports } from './lib/exports.svelte'
   import { readClipboardImage } from './lib/clipboard'
   import { commandFor, isTypingTarget } from './lib/shortcuts'
-  import {
-    deliverFile,
-    errorMessage,
-    svgFileName,
-    writeProjectFile,
-    writeSvgFile,
-  } from './lib/saveFile'
-  import { nameFromFile, packProject, projectFileName, unpackProject } from './lib/project'
+  import { errorMessage } from './lib/saveFile'
+  import { nameFromFile, packProject, unpackProject } from './lib/project'
   import {
     getAutosave,
     makeThumb,
@@ -111,76 +105,20 @@
   // Palette estimation always reads this, so swatch colors stay constant across
   // scale changes (re-estimating on resampled pixels drifts mid-gray clusters
   // and can flip auto-k). Plain let — it's a large buffer, no reactivity needed.
-  let baseImage: RasterImage | null = null
+  let nativeDecode: DecodeResult | null = null
 
-  // Saving. iPad/iPhone go through the share sheet (Save to Files); elsewhere Chromium keeps the
-  // picked file's handle so the next Save overwrites it. The handle belongs to the current source
-  // image: loading another one forgets it, so Save never overwrites one image's SVG with another's.
-  const saveToFiles = saveToFilesAvailable()
-  const canSaveAs = !saveToFiles && typeof window.showSaveFilePicker === 'function'
-  let fileHandle: FileSystemFileHandle | null = null
-  let savedName = $state<string | null>(null)
-  let saveStatus = $state<string | null>(null)
-  let shareReady = $state<{ file: File; error: string } | null>(null)
-
-  function forgetSave() {
-    fileHandle = null
-    savedName = null
-    saveStatus = null
+  const output = new Exports((message) => (error = message))
+  let pending = $state(false)
+  const exportSvg = $derived(pending ? null : (result?.svg ?? null))
+  function save(asNew: boolean) {
+    if (exportSvg) void output.save(exportSvg, projectName, asNew)
   }
-
-  /** iPad / iPhone: send a finished file toward Save to Files and say what happened. Serializing
-   *  is already done, so the sheet can still ride the tap that started the save. */
-  async function shareOut(file: File) {
-    const r = await deliverFile(file)
-    if (r.kind === 'shared') saveStatus = `Sent ${file.name} to the share sheet`
-    else if (r.kind === 'downloaded') saveStatus = `Downloaded ${file.name}`
-    else if (r.kind === 'dismissed') saveStatus = 'Not saved — the share sheet was closed'
-    else shareReady = { file, error: r.error }
+  function copySvg() {
+    if (exportSvg) void output.copy(exportSvg)
   }
-
-  /** What a desktop save reports: written through a kept handle, or downloaded. */
-  const savedStatus = (r: { name: string; handle: FileSystemFileHandle | null }) =>
-    r.handle ? `Saved ${r.name}` : `Downloaded ${r.name}`
-
-  async function save(asNew: boolean) {
-    const svg = result?.svg
-    if (!svg) return
-    const source = sourceFile
-    const name = svgFileName(projectName)
-    saveStatus = null
-    try {
-      if (saveToFiles) return await shareOut(new File([svg], name, { type: 'image/svg+xml' }))
-      const r = await writeSvgFile(svg, name, fileHandle, asNew)
-      if (!r || sourceFile !== source) return // cancelled, or a new image arrived meanwhile
-      fileHandle = r.handle
-      savedName = r.handle ? r.name : null
-      saveStatus = savedStatus(r)
-    } catch (e) {
-      error = `Save failed: ${errorMessage(e)}`
-    }
-  }
-
-  // Copy SVG: text/plain, which slop-vector-editor's paste takes. writeText is called inside the
-  // tap, before any await, so Safari allows it.
-  async function copySvg() {
-    const svg = result?.svg
-    if (!svg) return
-    saveStatus = null
-    try {
-      await navigator.clipboard.writeText(svg)
-      saveStatus = 'Copied the SVG to the clipboard'
-    } catch (e) {
-      error = `Copy failed: ${errorMessage(e)}`
-    }
-  }
-
-  let projectHandle: FileSystemFileHandle | null = null
-  let projectSavedName = $state<string | null>(null)
-
-  function forgetProjectSave() {
-    projectHandle = null
-    projectSavedName = null
+  function saveProject(asNew: boolean) {
+    const data = projectData()
+    if (data) void output.save(data, projectName, asNew)
   }
 
   // A rename forgets the saved files, so the next save writes under the new name rather than
@@ -188,9 +126,8 @@
   function rename(name: string) {
     if (name === projectName) return
     projectName = name
-    forgetSave()
-    forgetProjectSave()
-    if (result) scheduleAutosave()
+    output.reset()
+    if (result && !pending) scheduleAutosave()
   }
 
   /** Everything needed to carry on working: the ORIGINAL file plus the settings. */
@@ -219,34 +156,17 @@
     projectInput.value = ''
   }
   function shortcut(e: KeyboardEvent) {
+    if (output.retry) return
     const cmd = commandFor(e)
     if (!cmd) return
+    if (cmd !== 'open' && !image) return
+    e.preventDefault()
+    if (e.repeat) return
     if (cmd === 'open') {
-      e.preventDefault()
       openProjectPicker()
       return
     }
-    if (!result?.svg) return // nothing to save yet; leave the key to the browser
-    e.preventDefault()
     void save(cmd === 'saveAs')
-  }
-
-  async function saveProject(asNew: boolean) {
-    const d = projectData()
-    if (!d) return
-    const name = projectFileName(d.name)
-    saveStatus = null
-    try {
-      const zip = await packProject(d)
-      if (saveToFiles) return await shareOut(new File([zip], name, { type: 'application/zip' }))
-      const r = await writeProjectFile(zip, name, projectHandle, asNew)
-      if (!r || sourceFile !== d.source) return // cancelled, or a new image arrived meanwhile
-      projectHandle = r.handle
-      projectSavedName = r.handle ? r.name : null
-      saveStatus = savedStatus(r)
-    } catch (e) {
-      error = `Save failed: ${errorMessage(e)}`
-    }
   }
 
   // Every load (an image or a project) takes a ticket; after each await only the newest load may
@@ -257,22 +177,22 @@
    *  load touches the session, so a file that won't decode leaves the current work as it was. */
   async function decodeForLoad(file: Blob, at: number) {
     const base = await fileToRasterImage(file, 1)
-    return { base: base.image, decoded: at === 1 ? base : await fileToRasterImage(file, at) }
+    return { base, decoded: at === 1 ? base : await fileToRasterImage(file, at) }
   }
 
   /** Replace the session with `file`. Whatever the old one had queued is dropped with it. */
-  function startSession(file: File, name: string, base: RasterImage) {
+  function startSession(file: File, name: string, base: DecodeResult) {
     // The worker runs jobs to completion in order: without a restart the new image would wait
     // behind the old one's job, which nothing will show. Its cache is of no use to a new image.
     client.cancel()
-    clearTimeout(debounce)
-    clearTimeout(autosaveTimer) // it would store the new session before its first result
+    autosaveGen.bump()
+    autosaveFailed = false
+    thumbCache = null
     sourceFile = file
     projectName = name
-    forgetSave()
-    forgetProjectSave()
+    output.reset()
     preserveNextFraming = false
-    baseImage = base
+    nativeDecode = base
     fittedW = 0
     fittedH = 0
   }
@@ -287,6 +207,7 @@
       if (ticket === loadSeq) error = errorMessage(e)
       return false
     }
+    if (ticket !== loadSeq) return false
     const src = new File([d.source], d.sourceName || 'image', { type: d.source.type })
     try {
       loaded = await decodeForLoad(src, d.scale)
@@ -312,39 +233,47 @@
   // source image isn't pinned in memory for the tab's whole lifetime. resume() reads the
   // bytes back from the slot on demand.
   let resumable = $state<AutosaveSummary | null>(null)
-  // The thumbnail of the image it was made from: option edits don't change it, and making one
-  // draws the whole image (64 MB at 4096²) into a canvas.
-  let thumbCache: { image: RasterImage; thumb: Promise<Blob | null> } | null = null
-  function thumbFor(img: RasterImage) {
-    if (thumbCache?.image !== img) thumbCache = { image: img, thumb: makeThumb(img) }
-    return thumbCache.thumb
+  let autosaveFailed = $state(false)
+  // Always thumbnail the native decode, so changing scale keeps the same thumbnail.
+  let thumbCache: Promise<Blob | null> | null = null
+
+  function flushAutosave() {
+    if (autosaveTimer === undefined) return
+    clearTimeout(autosaveTimer)
+    autosaveTimer = undefined
+    void writeAutosave()
   }
 
   function scheduleAutosave() {
     clearTimeout(autosaveTimer)
-    autosaveTimer = setTimeout(() => void writeAutosave(), 1000)
+    autosaveTimer = setTimeout(flushAutosave, 1000)
+    if (document.hidden) flushAutosave()
   }
 
   async function writeAutosave() {
     const d = projectData()
-    const img = image
+    const img = nativeDecode?.image
     if (!d || !img) return
     const gen = autosaveGen.bump()
     try {
-      const [zip, thumb] = await Promise.all([packProject(d), thumbFor(img)])
+      const [zip, thumb] = await Promise.all([packProject(d), (thumbCache ??= makeThumb(img))])
       if (!autosaveGen.isCurrent(gen)) return // superseded by a newer write
       const rec = { zip, sourceName: d.sourceName, name: d.name, thumb, savedAt: Date.now() }
-      const ok = await putAutosave(rec)
+      const ok = await putAutosave(rec, () => autosaveGen.isCurrent(gen))
       // keep the card in sync with the slot — but only once something was actually stored
-      if (ok && autosaveGen.isCurrent(gen)) resumable = summaryOf(rec)
+      if (!autosaveGen.isCurrent(gen)) return
+      autosaveFailed = !ok
+      if (ok) resumable = summaryOf(rec)
     } catch {
-      // Autosave is best-effort; a failure must never interrupt the session.
+      if (autosaveGen.isCurrent(gen)) autosaveFailed = true
     }
   }
 
   async function resume() {
     if (!resumable) return
+    const ticket = ++loadSeq
     const rec = await getAutosave()
+    if (ticket !== loadSeq) return
     if (!rec) {
       error = 'Could not load the autosaved session.'
       return
@@ -449,28 +378,45 @@
 
   let decodeSeq = 0
 
-  /** Vectorize `img` with the current options and show the result. A job superseded by a newer
-   *  one ('cancelled', or `stale()`) leaves the UI to that one. */
-  async function vectorizeNow(img: RasterImage, paletteImage?: RasterImage, stale = () => false) {
+  let revision = 0
+  let decoding = false
+  let decodedScale = 1
+
+  function invalidateTrace() {
+    clearTimeout(debounce)
+    clearTimeout(autosaveTimer)
+    autosaveTimer = undefined
+    stage = null
+    pending = true
+    revision++
+  }
+
+  async function vectorizeNow(img: RasterImage, paletteImage?: RasterImage) {
+    const job = revision
     try {
-      result = await client.vectorize(
+      const next = await client.vectorize(
         img,
         $state.snapshot(options),
-        (s) => (stage = s),
+        (s) => {
+          if (job === revision) stage = s
+        },
         paletteImage,
       )
-      stage = null
+      if (job !== revision) return
+      result = next
+      pending = false
       scheduleAutosave()
     } catch (e) {
-      const msg = errorMessage(e)
-      if (msg === 'cancelled' || stale()) return
-      error = msg
-      stage = null
+      if (job === revision) error = errorMessage(e)
+    } finally {
+      if (job === revision) stage = null
     }
   }
 
   /** `decoded` skips the decode when the caller already has it at the current scale. */
   async function decodeAndRun(file: Blob, decoded?: DecodeResult) {
+    invalidateTrace()
+    decoding = true
     const run = ++decodeSeq
     error = null
     notice = null
@@ -483,12 +429,18 @@
       if (d.clamped) notice = 'Large image was downscaled to 4096px'
       img = d.image
     } catch {
-      if (run === decodeSeq) error = UNDECODABLE // fileToRasterImage only throws 'undecodable'
+      if (run !== decodeSeq) return
+      decoding = false
+      preserveNextFraming = false
+      setScale(decodedScale)
+      error = UNDECODABLE
+      if (image) await vectorizeNow(image, nativeDecode?.image)
       return
     }
+    decoding = false
+    decodedScale = scale
     image = img
-    if (scale === 1) baseImage = img // ×1 decode = the palette source
-    await vectorizeNow(img, baseImage ?? undefined, () => run !== decodeSeq)
+    await vectorizeNow(img, nativeDecode?.image)
   }
 
   const isProjectFile = (f: File) =>
@@ -500,7 +452,7 @@
       return
     }
     const ticket = ++loadSeq
-    const at = scale
+    let at = scale
     let loaded, source: File
     try {
       // Kept as an in-memory copy: a dropped or picked File stays backed by the file on disk,
@@ -510,7 +462,12 @@
         type: file.type,
         lastModified: file.lastModified,
       })
+      if (ticket !== loadSeq) return
       loaded = await decodeForLoad(source, at)
+      while (ticket === loadSeq && scale !== at) {
+        at = scale
+        loaded.decoded = at === 1 ? loaded.base : await fileToRasterImage(source, at)
+      }
     } catch {
       if (ticket === loadSeq) error = UNDECODABLE
       return
@@ -523,8 +480,7 @@
     options.localCircles = []
     options.colorOverrides = null
     lastPalette = null
-    // the scale was changed during the decode: decode again at the new one
-    void decodeAndRun(source, scale === at ? loaded.decoded : undefined)
+    void decodeAndRun(source, loaded.decoded)
   }
 
   // New image picks a file first and only then replaces the session, so cancelling the picker
@@ -532,7 +488,9 @@
   let imageInput: HTMLInputElement
   // Paste image by tap: the paste event needs a keyboard, which an iPad may not have.
   async function pasteImage() {
+    const ticket = ++loadSeq
     const r = await readClipboardImage()
+    if (ticket !== loadSeq) return
     if (r.kind === 'image') handleFile(r.file)
     else error = r.message
   }
@@ -585,13 +543,13 @@
     if (f) handleFile(f)
   }
   function editorPaste(e: ClipboardEvent) {
-    if (!image || isTypingTarget(e.target)) return
+    if (!image || output.retry || isTypingTarget(e.target)) return
     const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'))
     const f = item?.getAsFile()
     if (f) handleFile(f)
   }
 
-  function handleScale(next: number) {
+  function setScale(next: number) {
     const factor = next / scale
     scale = next
     // Gap closing is in working-image pixels; rescale it with the image so the
@@ -599,10 +557,15 @@
     // g=2). Clamped anyway: downscaling rounds up as often as down (×1 g=3 → ×½
     // g=2, whose cap is 2), and the cap floor of 1 can't hold a scaled-up value.
     options.gapClosing = Math.min(maxGapClosing(scale), Math.round(options.gapClosing * factor))
+  }
+
+  function handleScale(next: number) {
+    setScale(next)
     // Preserve the user's deliberate framing across the re-decode; the fit effect
     // computes the exact zoom ratio from the actual before/after dimensions.
     if (viewport.touched && image) preserveNextFraming = true
-    if (sourceFile) void decodeAndRun(sourceFile)
+    if (sourceFile)
+      void decodeAndRun(sourceFile, scale === 1 && nativeDecode ? nativeDecode : undefined)
   }
 
   // Debounced staged re-run triggered by Controls on any option change. Does NOT
@@ -613,13 +576,19 @@
   // serially, so the newest request always runs last and its result wins; older
   // in-flight promises get rejected with 'cancelled' by vectorize() itself.
   function rerun() {
-    clearTimeout(debounce)
+    invalidateTrace()
+    if (decoding) return // decodeAndRun will use the latest settings
     debounce = setTimeout(() => {
       if (image) void vectorizeNow(image)
     }, 150)
   }
 </script>
 
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.hidden) flushAutosave()
+  }}
+/>
 <svelte:window
   onkeydown={shortcut}
   ondragover={editorDragOver}
@@ -694,13 +663,15 @@
         bind:showUnmodified
         hasAdjustments={!!result?.preImage}
         {stats}
-        svg={result?.svg ?? null}
+        svg={exportSvg}
         palette={result?.palette ?? null}
-        {notice}
-        {savedName}
-        {canSaveAs}
-        {saveStatus}
-        {projectSavedName}
+        notice={autosaveFailed
+          ? 'Autosave failed. Use File → Save project to keep your changes.'
+          : notice}
+        savedName={output.savedName}
+        canSaveAs={output.canSaveAs}
+        saveStatus={output.status}
+        projectSavedName={output.projectSavedName}
         {projectName}
         onrename={rename}
         {mod}
@@ -731,13 +702,13 @@
     </div>
   {/if}
 {/if}
-{#if shareReady}
+{#if output.retry}
   <ShareReadyDialog
-    file={shareReady.file}
-    error={shareReady.error}
+    file={output.retry.file}
+    error={output.retry.error}
     onclose={(status) => {
-      shareReady = null
-      saveStatus = status
+      output.retry = null
+      output.status = status
     }}
   />
 {/if}
@@ -748,6 +719,7 @@
     grid-template-columns: 1fr 300px;
     grid-template-rows: minmax(0, 1fr);
     height: 100vh;
+    height: 100dvh;
   }
   .views {
     display: grid;
@@ -778,12 +750,16 @@
     background: var(--color-panel);
   }
   .empty {
-    height: 100vh;
+    box-sizing: border-box;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 16px;
     display: flex;
     align-items: center;
     justify-content: center;
   }
   .intro {
+    min-width: 0;
     max-width: 440px;
     text-align: center;
   }
@@ -818,6 +794,7 @@
     border-radius: 999px;
   }
   .start-buttons {
+    flex-wrap: wrap;
     display: flex;
     justify-content: center;
     gap: 8px;
@@ -830,7 +807,7 @@
     position: fixed;
     bottom: 1rem;
     right: 316px;
-    max-width: 360px;
+    max-width: min(360px, calc(100vw - 360px));
     background: var(--color-panel);
     border: 1px solid var(--color-danger);
     color: var(--color-text);
@@ -849,5 +826,27 @@
     border: none;
     color: var(--color-muted);
     font-size: 16px;
+  }
+
+  @media (max-width: 680px) and (orientation: portrait), (max-width: 540px) {
+    .app-grid {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 46fr) minmax(0, 54fr);
+    }
+    .panel {
+      border-left: none;
+      border-top: 1px solid var(--color-line);
+    }
+  }
+  @media (max-width: 680px) {
+    .toast {
+      top: 12px;
+      bottom: auto;
+      left: 12px;
+      right: 12px;
+      max-width: none;
+      overflow-wrap: anywhere;
+      justify-content: space-between;
+    }
   }
 </style>

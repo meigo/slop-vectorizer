@@ -5,6 +5,7 @@
      a button elsewhere. Closing is handled by a full-window backdrop BEHIND the dropdown, so a
      click on the trigger is not also "outside" (which would close and instantly reopen). -->
 <script lang="ts">
+  import { commandFor } from './shortcuts'
   let {
     projectSavedName,
     projectName,
@@ -33,54 +34,73 @@
   } = $props()
 
   let open = $state(false)
+  let trigger: HTMLButtonElement
+  let wrap: HTMLDivElement
+
+  function close() {
+    open = false
+    trigger.focus({ preventScroll: true })
+  }
+
+  function nameKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+    if (e.isComposing) return
+    if (e.key === 'Escape') e.currentTarget.value = projectName
+    else if (e.key === 'Enter' || commandFor(e)) {
+      // The window shortcut runs before a focused field normally fires change.
+      onrename(e.currentTarget.value.trim())
+      close()
+    }
+  }
 
   function run(fn: () => void) {
-    open = false
+    close()
     fn()
   }
 </script>
 
 <svelte:window
+  onfocusin={(e) => {
+    if (open && e.target instanceof Node && !wrap.contains(e.target)) open = false
+  }}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && open) open = false
+    if (e.key === 'Escape' && open && !e.isComposing) close()
   }}
 />
 
-<div class="wrap">
-  <button aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
-    File<span class="caret">▾</span>
+<div class="wrap" bind:this={wrap}>
+  <button bind:this={trigger} aria-expanded={open} onclick={() => (open = !open)}>
+    File<span class="caret" aria-hidden="true">▾</span>
   </button>
   {#if open}
     <button class="backdrop" aria-label="Close menu" tabindex="-1" onclick={() => (open = false)}
     ></button>
-    <div class="menu" role="menu">
+    <div class="menu" role="group" aria-label="File commands">
       <label class="name" title="Project name — used for the saved project and SVG file names">
         Name
         <input
           type="text"
+          onkeydown={nameKey}
           value={projectName}
           placeholder="vectorized"
           onchange={(e) => onrename(e.currentTarget.value.trim())}
         />
       </label>
       <div class="sep"></div>
-      <button class="item" role="menuitem" onclick={() => run(onnew)}>New image…</button>
-      <button class="item" role="menuitem" onclick={() => run(onpaste)}>Paste image</button>
-      <button class="item" role="menuitem" onclick={() => run(onopen)}>
+      <button class="item" onclick={() => run(onnew)}>New image…</button>
+      <button class="item" onclick={() => run(onpaste)}>Paste image</button>
+      <button class="item" onclick={() => run(onopen)}>
         Open project… <span class="kbd">{mod}O</span>
       </button>
       <div class="sep"></div>
       <button
         class="item"
-        role="menuitem"
         title={projectSavedName
           ? `Overwrite ${projectSavedName}`
           : 'Save the image and all settings'}
         onclick={() => run(() => onsaveproject(false))}>Save project</button
       >
       {#if canSaveAs && projectSavedName}
-        <button class="item" role="menuitem" onclick={() => run(() => onsaveproject(true))}
-          >Save project as…</button
+        <button class="item" onclick={() => run(() => onsaveproject(true))}>Save project as…</button
         >
       {/if}
     </div>
@@ -114,6 +134,9 @@
     z-index: 50;
     margin-top: 4px;
     min-width: 200px;
+    width: min(260px, calc(100vw - 28px));
+    max-height: calc(100dvh - 60px);
+    overflow-y: auto;
     padding: 4px 0;
     border: 1px solid var(--color-line);
     border-radius: 8px;
@@ -168,5 +191,10 @@
     height: 1px;
     margin: 4px 0;
     background: var(--color-line);
+  }
+  @media (max-width: 680px) and (orientation: portrait), (max-width: 540px) {
+    .menu {
+      max-height: calc(54dvh - 60px);
+    }
   }
 </style>

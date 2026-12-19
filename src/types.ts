@@ -1,3 +1,6 @@
+// Includes translucent bands added to the 16 selectable base colors.
+export const MAX_COLORS = 32
+
 export interface RasterImage {
   width: number
   height: number
@@ -18,7 +21,7 @@ export interface LocalCircle {
 }
 
 export interface PipelineOptions {
-  colorCount: number | 'auto' // 2..16 when numeric
+  colorCount: number | 'auto' | 'gradient' // 2..16 when numeric
   smoothness: number // 0..1; scales Bézier fit tolerance
   despeckleSize: number // regions smaller than this (px) get merged
   mergePaths: boolean // one <path> per palette color
@@ -95,6 +98,7 @@ export interface Boundaries {
 export type StageName = 'pre' | 'palette' | 'segment' | 'boundaries' | 'corners' | 'fit' | 'svg'
 
 export interface PipelineStats {
+  gradient?: 'linear' | 'radial'
   pathCount: number
   pointCount: number
   timings: Partial<Record<StageName, number>> // ms
@@ -111,7 +115,8 @@ export type ClientResult = VectorResult & { preImage?: RasterImage; palette?: nu
 // Worker protocol
 export type WorkerRequest = {
   type: 'vectorize'
-  image: RasterImage
+  // Omitted on option edits. Worker messages are processed in order.
+  image?: RasterImage
   options: PipelineOptions
   jobId: number
   // Scale-invariant palette source (the original ×1 decode). Sent only when the

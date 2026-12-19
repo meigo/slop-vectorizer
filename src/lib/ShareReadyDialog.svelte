@@ -6,6 +6,12 @@
   import { shareFile } from './share'
   import { downloadBlob, errorMessage } from './saveFile'
 
+  import { onMount } from 'svelte'
+  let dialog: HTMLDialogElement
+  onMount(() => {
+    dialog.showModal()
+  })
+
   let {
     file,
     error,
@@ -29,7 +35,7 @@
     sharing = true
     const r = await shareFile(file)
     sharing = false
-    if (r.outcome === 'shared') onclose(`Sent ${file.name} to the share sheet`)
+    if (r.outcome === 'shared') finish(`Sent ${file.name} to the share sheet`)
     else if (r.outcome === 'dismissed') message = 'Not saved — the share sheet was closed.'
     else
       message = `Couldn't share: ${
@@ -41,49 +47,77 @@
 
   function download() {
     downloadBlob(file, file.name)
-    onclose(`Downloaded ${file.name}`)
+    finish(`Downloaded ${file.name}`)
+  }
+
+  function finish(status: string | null) {
+    dialog.close()
+    onclose(status)
   }
 
   function cancel() {
-    if (!sharing) onclose(null)
+    if (!sharing) finish(null)
   }
 </script>
 
-<svelte:window
-  onkeydown={(e) => {
-    if (e.key === 'Escape') cancel()
+<dialog
+  bind:this={dialog}
+  aria-labelledby="share-ready-title"
+  oncancel={(e) => {
+    e.preventDefault()
+    cancel()
   }}
-/>
-
-<div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && cancel()}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="share-ready-title">
-    <h2 id="share-ready-title">{file.name} is ready</h2>
-    <p>In the share sheet, choose “Save to Files” and pick a folder.</p>
-    {#if message}<p class="message">{message}</p>{/if}
-    <div class="actions">
-      <button disabled={sharing} onclick={cancel}>Cancel</button>
-      <button
-        disabled={sharing}
-        title="Download to the browser's Downloads, as before"
-        onclick={download}>Download instead</button
-      >
-      <button class="btn-primary" disabled={sharing} onclick={share}>Save to Files…</button>
+>
+  <div
+    class="backdrop"
+    role="presentation"
+    onclick={(e) => e.target === e.currentTarget && cancel()}
+  >
+    <div class="dialog">
+      <h2 id="share-ready-title">{file.name} is ready</h2>
+      <p>In the share sheet, choose “Save to Files” and pick a folder.</p>
+      {#if message}<p class="message">{message}</p>{/if}
+      <div class="actions">
+        <button disabled={sharing} onclick={cancel}>Cancel</button>
+        <button
+          disabled={sharing}
+          title="Download to the browser's Downloads, as before"
+          onclick={download}>Download instead</button
+        >
+        <button class="btn-primary" disabled={sharing} onclick={share}>Save to Files…</button>
+      </div>
     </div>
   </div>
-</div>
+</dialog>
 
 <style>
+  dialog {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    max-width: none;
+    max-height: none;
+    color: inherit;
+    background: transparent;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.5);
+  }
   .backdrop {
     position: fixed;
     inset: 0;
-    z-index: 50;
+    overflow-y: auto;
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 16px;
-    background: rgb(0 0 0 / 0.5);
   }
   .dialog {
+    box-sizing: border-box;
+    margin: auto;
+    min-width: 0;
     width: 100%;
     max-width: 384px;
     padding: 16px;
